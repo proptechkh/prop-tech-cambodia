@@ -54,15 +54,13 @@ export function getAuthToken(request) {
   if (authHeader && authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7);
   }
-  const cookie = request.headers.get('Cookie') || '';
-  const match = cookie.match(/auth_token=([^;]+)/);
-  return match ? match[1] : null;
+  return null;
 }
 
 export function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS_HEADERS },
   });
 }
 

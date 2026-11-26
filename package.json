@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Prop Tech Cambodia - Cloudflare-native property marketplace PWA",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",

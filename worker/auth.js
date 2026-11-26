@@ -1,7 +1,8 @@
-import { jsonResponse, errorResponse, generateId, generateOTP, sanitizeString, validateEmail, validatePhone, getAuthToken } from './utils.js';
+import { jsonResponse, errorResponse, generateId, sanitizeString, validateEmail, validatePhone, getAuthToken } from './utils.js';
 
 // Simple JWT implementation using Web Crypto API
 export async function createToken(payload, secret) {
+  if (typeof secret !== 'string' || secret.length < 32) throw new Error('JWT_SECRET is unavailable');
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body = btoa(JSON.stringify({ ...payload, exp: Date.now() + 24 * 60 * 60 * 1000 }));
   const signature = await hmacSHA256(`${header}.${body}`, secret);
@@ -10,11 +11,14 @@ export async function createToken(payload, secret) {
 
 export async function verifyToken(token, secret) {
   try {
-    const [header, body, signature] = token.split('.');
+    if (typeof secret !== 'string' || secret.length < 32 || token.length > 512) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [header, body, signature] = parts;
     const expectedSig = await hmacSHA256(`${header}.${body}`, secret);
-    if (signature !== expectedSig) return null;
+    if (!constantTimeEqual(signature, expectedSig)) return null;
     const payload = JSON.parse(atob(body));
-    if (payload.exp < Date.now()) return null;
+    if (!Number.isFinite(payload.exp) || payload.exp <= Date.now() || typeof payload.userId !== 'string') return null;
     return payload;
   } catch {
     return null;
@@ -45,11 +49,6 @@ export async function handleAuth(request, env, path, method) {
     return handleLogin(request, env);
   }
 
-  // POST /api/auth/verify-otp - Verify OTP
-  if (path === '/api/auth/verify-otp' && method === 'POST') {
-    return handleVerifyOTP(request, env);
-  }
-
   // POST /api/auth/logout - Logout
   if (path === '/api/auth/logout' && method === 'POST') {
     return handleLogout(request, env);
@@ -70,7 +69,9 @@ export async function handleAuth(request, env, path, method) {
 
 async function handleSignup(request, env) {
   const body = await request.json();
-  const { name, email, phone, password, role } = body;
+  const { name, email, phone, password, role } = body ?? {};
+  if (![name,email,phone,password].every(value => typeof value === 'string')) return errorResponse('Invalid account details');
+  if (role && !['owner','agent'].includes(role)) return errorResponse('Invalid account role');
 
   if (!name || !email || !phone || !password) {
     return errorResponse('Name, email, phone and password are required');
@@ -84,8 +85,8 @@ async function handleSignup(request, env) {
     return errorResponse('Invalid phone number');
   }
 
-  if (password.length < 6) {
-    return errorResponse('Password must be at least 6 characters');
+  if (password.length < 12 || password.length > 200) {
+    return errorResponse('Password must contain 12 to 200 characters');
   }
 
   // Check if user exists
@@ -98,32 +99,20 @@ async function handleSignup(request, env) {
   }
 
   const userId = generateId();
-  const otp = generateOTP();
-  const otpExpiry = Date.now() + 10 * 60 * 1000; // 10 minutes
-
+  const now = Date.now();
   await env.DB.prepare(
-    `INSERT INTO users (id, name, email, phone, password_hash, role, otp, otp_expires, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(userId, sanitizeString(name, 100), email, phone, await hashPassword(password), role || 'owner', otp, otpExpiry, Date.now()).run();
+    `INSERT INTO users (id, name, email, phone, password_hash, role, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(userId, sanitizeString(name, 100), email, phone, await hashPassword(password), role || 'owner', now, now).run();
 
-  // Store OTP in KV for verification
-  await env.KV.put(`otp:${userId}`, JSON.stringify({ otp, expires: otpExpiry }), { expirationTtl: 600 });
-
-  // In production, send OTP via email/SMS here
-  // For now, return it in response (development only)
-  return jsonResponse({
-    message: 'Account created. Please verify with OTP.',
-    userId,
-    // Remove in production:
-    devOtp: otp,
-  }, 201);
+  return jsonResponse({ message: 'Account created. You can now sign in.', userId }, 201);
 }
 
 async function handleLogin(request, env) {
   const body = await request.json();
   const { email, password } = body;
 
-  if (!email || !password) {
+  if (typeof email !== 'string' || typeof password !== 'string' || !email || !password || password.length > 200) {
     return errorResponse('Email and password are required');
   }
 
@@ -139,52 +128,14 @@ async function handleLogin(request, env) {
     return errorResponse('Account suspended', 403);
   }
 
+  if (!user.password_hash.startsWith('pbkdf2$')) {
+    const hash = await hashPassword(password);
+    const result = await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ? AND status = ?').bind(hash,user.id,user.password_hash,'active').run();
+    if (!result.meta.changes) return errorResponse('Please sign in again', 409);
+  }
   const token = await createToken({ userId: user.id, role: user.role }, env.JWT_SECRET);
 
   return jsonResponse({
-    token,
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone,
-      role: user.role,
-    },
-  });
-}
-
-async function handleVerifyOTP(request, env) {
-  const body = await request.json();
-  const { userId, otp } = body;
-
-  if (!userId || !otp) {
-    return errorResponse('User ID and OTP are required');
-  }
-
-  const stored = await env.KV.get(`otp:${userId}`);
-  if (!stored) {
-    return errorResponse('OTP expired or invalid', 410);
-  }
-
-  const { otp: storedOtp, expires } = JSON.parse(stored);
-
-  if (Date.now() > expires) {
-    return errorResponse('OTP expired', 410);
-  }
-
-  if (otp !== storedOtp) {
-    return errorResponse('Invalid OTP', 401);
-  }
-
-  // Mark user as verified
-  await env.DB.prepare('UPDATE users SET verified = 1 WHERE id = ?').bind(userId).run();
-  await env.KV.delete(`otp:${userId}`);
-
-  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
-  const token = await createToken({ userId: user.id, role: user.role }, env.JWT_SECRET);
-
-  return jsonResponse({
-    message: 'Verified successfully',
     token,
     user: {
       id: user.id,
@@ -198,52 +149,64 @@ async function handleVerifyOTP(request, env) {
 
 async function handleLogout(request, env) {
   const token = getAuthToken(request);
-  if (token) {
+  if (token && await verifyToken(token, env.JWT_SECRET)) {
     // Blacklist token
     await env.KV.put(`blacklist:${token}`, '1', { expirationTtl: 86400 });
   }
   return jsonResponse({ message: 'Logged out' });
 }
 
-async function handleMe(request, env) {
+export async function authenticate(request, env) {
   const token = getAuthToken(request);
-  if (!token) return errorResponse('Unauthorized', 401);
-
+  if (!token) return null;
   const payload = await verifyToken(token, env.JWT_SECRET);
-  if (!payload) return errorResponse('Invalid token', 401);
-
-  const user = await env.DB.prepare(
-    'SELECT id, name, email, phone, role, verified, created_at FROM users WHERE id = ?'
+  if (!payload || await env.KV.get(`blacklist:${token}`)) return null;
+  return await env.DB.prepare(
+    "SELECT id AS userId, name, email, phone, role, verified, created_at FROM users WHERE id = ? AND status = 'active'"
   ).bind(payload.userId).first();
+}
 
-  if (!user) return errorResponse('User not found', 404);
-
-  return jsonResponse({ user });
+async function handleMe(request, env) {
+  const user = await authenticate(request, env);
+  if (!user) return errorResponse('Unauthorized', 401);
+  const { userId, ...profile } = user;
+  return jsonResponse({ user: { id: userId, ...profile } });
 }
 
 async function handleRefresh(request, env) {
-  const token = getAuthToken(request);
-  if (!token) return errorResponse('Unauthorized', 401);
-
-  const payload = await verifyToken(token, env.JWT_SECRET);
-  if (!payload) return errorResponse('Invalid token', 401);
-
-  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(payload.userId).first();
-  if (!user) return errorResponse('User not found', 404);
-
-  const newToken = await createToken({ userId: user.id, role: user.role }, env.JWT_SECRET);
-
-  return jsonResponse({ token: newToken });
+  const user = await authenticate(request, env);
+  if (!user) return errorResponse('Unauthorized', 401);
+  return jsonResponse({ token: await createToken({ userId: user.userId, role: user.role }, env.JWT_SECRET) });
 }
 
-// Helper to hash password (simplified - use bcrypt in production)
+const encoder = new TextEncoder();
+function base64(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}
+
+function constantTimeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+
+async function deriveHash(password, salt) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return base64(await crypto.subtle.deriveBits({ name:'PBKDF2', salt, iterations:100000, hash:'SHA-256' }, key, 256));
+}
+
 async function hashPassword(password) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(password + 'prop-tech-salt');
-  const hash = await crypto.subtle.digest('SHA-256', data);
-  return btoa(String.fromCharCode(...new Uint8Array(hash)));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2$${base64(salt)}$${await deriveHash(password,salt)}`;
 }
 
 async function verifyPassword(password, hash) {
-  return (await hashPassword(password)) === hash;
+  if (hash.startsWith('pbkdf2$')) {
+    const [,salt,digest] = hash.split('$');
+    if (!salt || !digest) return false;
+    return constantTimeEqual(await deriveHash(password,Uint8Array.from(atob(salt),c=>c.charCodeAt(0))),digest);
+  }
+  const legacy = base64(await crypto.subtle.digest('SHA-256',encoder.encode(password+'prop-tech-salt')));
+  return constantTimeEqual(legacy,hash);
 }

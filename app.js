@@ -1,7 +1,7 @@
 // Prop Tech Cambodia - Production Frontend
 // Uses Cloudflare Workers API for all backend operations
 
-const API_BASE = 'https://prop-tech-cambodia.genzkh855.workers.dev/api';
+const API_BASE = '/api';
 
 // ==================== STATE ====================
 let currentUser = null;
@@ -206,7 +206,8 @@ const t = (k) => (I18N[document.getElementById('language')?.value || 'en'] || I1
 // ==================== API HELPERS ====================
 async function api(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
-  const headers = { 'Content-Type': 'application/json', ...options.headers };
+  const headers = { ...options.headers };
+  if (!(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
 
   if (authToken) {
     headers['Authorization'] = `Bearer ${authToken}`;
@@ -252,18 +253,6 @@ async function login(email, password) {
   return data;
 }
 
-async function verifyOTP(userId, otp) {
-  const data = await api('/auth/verify-otp', {
-    method: 'POST',
-    body: JSON.stringify({ userId, otp }),
-  });
-  authToken = data.token;
-  currentUser = data.user;
-  localStorage.setItem('pt_auth_token', authToken);
-  updateAuthUI();
-  return data;
-}
-
 async function logout() {
   try {
     await api('/auth/logout', { method: 'POST' });
@@ -300,8 +289,10 @@ function updateAuthUI() {
 
 // ==================== PROPERTIES ====================
 async function loadProperties(filters = {}) {
-  const params = new URLSearchParams({ mode, ...filters });
+  const requestedMode = mode;
+  const params = new URLSearchParams({ mode: requestedMode, ...filters });
   const data = await api(`/properties?${params}`);
+  if (requestedMode !== mode) return;
   properties = data.properties;
   renderListings();
 }
@@ -478,9 +469,9 @@ function cardHTML(p) {
       <div class="price">${money(p.price)}${p.listing_type === 'rent' ? '<small style="font-size:12px;color:#68748a;font-weight:600"> / month</small>' : ''}</div>
       <div class="location-line">⌖ ${safe(p.city)}</div>
       <div class="meta">
-        ${p.bedrooms ? `<span>▱ ${p.bedrooms} ${t('beds')}</span>` : ''}
-        ${p.bathrooms ? `<span>♧ ${p.bathrooms} ${t('baths')}</span>` : ''}
-        ${p.floor_area ? `<span>↔ ${p.floor_area} ${t('area')}</span>` : ''}
+        ${p.bedrooms ? `<span>▱ ${Number(p.bedrooms)} ${t('beds')}</span>` : ''}
+        ${p.bathrooms ? `<span>♧ ${Number(p.bathrooms)} ${t('baths')}</span>` : ''}
+        ${p.floor_area ? `<span>↔ ${Number(p.floor_area)} ${t('area')}</span>` : ''}
       </div>
     </div>
   </article>`;
@@ -500,7 +491,7 @@ function clearSearch() {
   document.getElementById('maxPrice').value = '';
   mode = 'sale';
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === 'sale'));
-  renderListings();
+  loadProperties().catch(error => toast(error.message, true));
 }
 
 function quickType(type) {
@@ -529,9 +520,9 @@ async function openDetail(id) {
           <div class="detail-price">${money(p.price)}${p.listing_type === 'rent' ? ' / month' : ''}</div>
           <p class="location-line">⌖ ${safe(p.city)}</p>
           <div class="meta">
-            ${p.bedrooms ? `<span>▱ ${p.bedrooms} ${t('beds')}</span>` : ''}
-            ${p.bathrooms ? `<span>♧ ${p.bathrooms} ${t('baths')}</span>` : ''}
-            ${p.floor_area ? `<span>↔ ${p.floor_area} ${t('area')}</span>` : ''}
+            ${p.bedrooms ? `<span>▱ ${Number(p.bedrooms)} ${t('beds')}</span>` : ''}
+            ${p.bathrooms ? `<span>♧ ${Number(p.bathrooms)} ${t('baths')}</span>` : ''}
+            ${p.floor_area ? `<span>↔ ${Number(p.floor_area)} ${t('area')}</span>` : ''}
           </div>
           <h3 style="margin-top:28px">${t('descriptionTitle')}</h3>
           <p>${safe(desc)}</p>
@@ -554,7 +545,8 @@ async function openDetail(id) {
 }
 
 function telegramUrl(s) {
-  return s.startsWith('http') ? s : 'https://t.me/' + s.replace(/^@/, '');
+  const username = s.replace(/^(?:https:\/\/t\.me\/|@)/i, '');
+  return 'https://t.me/' + encodeURIComponent(username);
 }
 
 function showReportModal(propertyId) {
@@ -600,8 +592,8 @@ function renderAccount() {
 // ==================== MY LISTINGS ====================
 async function renderMyListings() {
   if (!currentUser) { showPage('account'); return; }
-  const data = await api(`/properties?limit=100`);
-  const items = data.properties.filter(p => p.owner_id === currentUser.id);
+  const data = await api('/properties/mine');
+  const items = data.properties;
   document.getElementById('myListings').innerHTML = items.length ? items.map(p => `
     <div class="my-row">
       <img src="${safe(p.images?.[0]?.storage_path || '')}" alt="">
@@ -744,7 +736,7 @@ async function suspendUser(id) {
 document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
   mode = b.dataset.mode;
   document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
-  renderListings();
+  loadProperties().catch(error => toast(error.message, true));
 }));
 
 document.querySelectorAll('[data-postmode]').forEach(b => b.addEventListener('click', () => {
@@ -897,15 +889,10 @@ document.getElementById('accountForm').addEventListener('submit', async (e) => {
       const confirm = document.getElementById('authConfirm').value;
       const role = document.getElementById('authRole').value;
       if (password !== confirm) { toast('Passwords do not match', true); return; }
-      const data = await signup(name, email, phone, password, role);
-      toast(t('otpSent'));
-      // Show OTP verification
-      const otp = prompt(t('otpSent') + '\n' + (data.devOtp || ''));
-      if (otp) {
-        await verifyOTP(data.userId, otp);
-        toast(t('loginSuccess'));
-        showPage('home');
-      }
+      await signup(name, email, phone, password, role);
+      await login(email, password);
+      toast(t('loginSuccess'));
+      showPage('home');
     }
   } catch (e) {
     toast(e.message || t('error'), true);

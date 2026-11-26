@@ -1,5 +1,5 @@
-import { jsonResponse, errorResponse, getAuthToken } from './utils.js';
-import { verifyToken } from './auth.js';
+import { jsonResponse, errorResponse } from './utils.js';
+import { authenticate } from './auth.js';
 
 export async function handleFavorites(request, env, path, method) {
   const auth = await authenticate(request, env);
@@ -46,12 +46,4 @@ export async function handleFavorites(request, env, path, method) {
   }
 
   return errorResponse('Route not found', 404);
-}
-
-async function authenticate(request, env) {
-  const token = getAuthToken(request);
-  if (!token) return null;
-  const payload = await verifyToken(token, env.JWT_SECRET);
-  if (!payload) return null;
-  return { userId: payload.userId, role: payload.role };
 }

@@ -1,17 +1,31 @@
 name = "prop-tech-cambodia"
+account_id = "9622504505a4fc074926a6eb7ee43446"
+workers_dev = true
 compatibility_date = "2026-10-15"
 main = "worker/index.js"
+
+[build]
+command = "node build-assets.cjs"
+
+[assets]
+directory = "./dist"
+run_worker_first = ["/api/*"]
 
 # D1 Database
 [[d1_databases]]
 binding = "DB"
 database_name = "prop-tech-db"
-database_id = "51d00266-1261-4581-8825-ca2230d587ae"
+database_id = "350bc102-6a44-48a0-8b74-9b0acfa95672"
 
-# KV for sessions and rate limiting
+# KV for token revocation
 [[kv_namespaces]]
 binding = "KV"
-id = "0f6b076f38964e50a3297363f7e57984"
+id = "1bd984086ed84ea68fcdf9160bf1fc4b"
+
+[[ratelimits]]
+name = "AUTH_RATE_LIMIT"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
 
 # R2 for image storage (create in dashboard first)
 # [[r2_buckets]]
@@ -21,5 +35,4 @@ id = "0f6b076f38964e50a3297363f7e57984"
 # Environment variables
 [vars]
 ENVIRONMENT = "production"
-JWT_SECRET = "xK9mP2vL7nQ4wR8tY3uI6oA1sF5gH0jD9cE2bN4mZ7xW3qV6rU8yT1iP5oL9kJ2hG4f"
 FROM_EMAIL = "noreply@prop-tech-cambodia.pages.dev"
