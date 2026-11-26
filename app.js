@@ -18,6 +18,11 @@ let installPrompt = null;
 // ==================== I18N ====================
 const I18N = {
   en: {
+    authNameError: "Enter your full name.",
+    authEmailError: "Enter a valid email address.",
+    authPhoneError: "Enter a phone number with 8 to 15 digits.",
+    authPasswordError: "Use 12 to 200 characters.",
+    authConfirmError: "The passwords must match.",
     eyebrow: "CAMBODIA PROPERTY MARKETPLACE", heroTitle: "Find a place to call home.",
     heroText: "Explore homes, land and commercial properties across Cambodia.",
     buy: "Buy", rent: "Rent", location: "Location", propertyType: "Property type",
@@ -78,6 +83,11 @@ const I18N = {
     otpRequired: "Verification code is required",
   },
   km: {
+    authNameError: "\u1794\u1789\u17d2\u1785\u17bc\u179b\u1788\u17d2\u1798\u17c4\u17c7\u1796\u17c1\u1789\u179a\u1794\u179f\u17cb\u17a2\u17d2\u1793\u1780\u17d4",
+    authEmailError: "\u1794\u1789\u17d2\u1785\u17bc\u179b\u17a2\u17b6\u179f\u1799\u178a\u17d2\u178b\u17b6\u1793\u17a2\u17ca\u17b8\u1798\u17c2\u179b\u178f\u17d2\u179a\u17b9\u1798\u178f\u17d2\u179a\u17bc\u179c\u17d4",
+    authPhoneError: "\u1794\u1789\u17d2\u1785\u17bc\u179b\u179b\u17c1\u1781\u1791\u17bc\u179a\u179f\u1796\u17d2\u1791\u1796\u17b8 8 \u178a\u179b\u17cb 15 \u1781\u17d2\u1791\u1784\u17cb\u17d4",
+    authPasswordError: "\u1794\u17d2\u179a\u17be 12 \u178a\u179b\u17cb 200 \u178f\u17bd\u17a2\u1780\u17d2\u179f\u179a\u17d4",
+    authConfirmError: "\u1796\u17b6\u1780\u17d2\u1799\u179f\u1798\u17d2\u1784\u17b6\u178f\u17cb\u1791\u17b6\u17c6\u1784\u1796\u17b8\u179a\u178f\u17d2\u179a\u17bc\u179c\u178f\u17c2\u178a\u17bc\u1785\u1782\u17d2\u1793\u17b6\u17d4",
     eyebrow: "ទីផ្សារអចលនទ្រព្យកម្ពុជា", heroTitle: "ស្វែងរកកន្លែងដែលអ្នកហៅថាផ្ទះ។",
     heroText: "ស្វែងរកផ្ទះ ដី និងអចលនទ្រព្យពាណិជ្ជកម្មទូទាំងកម្ពុជា។",
     buy: "ទិញ", rent: "ជួល", location: "ទីតាំង", propertyType: "ប្រភេទអចលនទ្រព្យ",
@@ -139,6 +149,11 @@ const I18N = {
     otpRequired: "តម្រូវការលេខកូដផ្ទៀងផ្ទាត់",
   },
   "zh-CN": {
+    authNameError: "\u8bf7\u8f93\u5165\u60a8\u7684\u5168\u540d\u3002",
+    authEmailError: "\u8bf7\u8f93\u5165\u6709\u6548\u7684\u7535\u5b50\u90ae\u7bb1\u5730\u5740\u3002",
+    authPhoneError: "\u8bf7\u8f93\u5165 8 \u5230 15 \u4f4d\u6570\u5b57\u7684\u7535\u8bdd\u53f7\u7801\u3002",
+    authPasswordError: "\u8bf7\u4f7f\u7528 12 \u5230 200 \u4e2a\u5b57\u7b26\u3002",
+    authConfirmError: "\u4e24\u6b21\u8f93\u5165\u7684\u5bc6\u7801\u5fc5\u987b\u4e00\u81f4\u3002",
     eyebrow: "柬埔寨房地产市场", heroTitle: "寻找属于您的家。",
     heroText: "浏览柬埔寨各地的住宅、土地和商业地产。",
     buy: "买房", rent: "租房", location: "位置", propertyType: "房产类型",
@@ -238,6 +253,7 @@ async function signup(name, email, phone, password, role) {
     method: 'POST',
     body: JSON.stringify({ name, email, phone, password, role }),
   });
+  acceptSession(data);
   return data;
 }
 
@@ -246,11 +262,15 @@ async function login(email, password) {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
+  acceptSession(data);
+  return data;
+}
+
+function acceptSession(data) {
   authToken = data.token;
   currentUser = data.user;
   localStorage.setItem('pt_auth_token', authToken);
   updateAuthUI();
-  return data;
 }
 
 async function logout() {
@@ -756,6 +776,9 @@ document.getElementById('authToggle').addEventListener('click', (e) => {
   const isLogin = document.getElementById('authFormMode').value === 'login';
   const newMode = isLogin ? 'signup' : 'login';
   document.getElementById('authFormMode').value = newMode;
+  document.getElementById('authFormError').textContent = '';
+  document.getElementById('authPasswordRules').hidden = !isLogin;
+  document.getElementById('authPassword').autocomplete = isLogin ? 'new-password' : 'current-password';
   document.getElementById('authNameField').style.display = isLogin ? 'block' : 'none';
   document.getElementById('authPhoneField').style.display = isLogin ? 'block' : 'none';
   document.getElementById('authRoleField').style.display = isLogin ? 'block' : 'none';
@@ -843,7 +866,7 @@ function validateAuthForm(isLogin) {
     email.classList.add('error');
     valid = false;
   }
-  if (!password.value || password.value.length < 6) {
+  if (!password.value || (!isLogin && (password.value.length < 12 || password.value.length > 200))) {
     password.classList.add('error');
     valid = false;
   }
@@ -858,7 +881,7 @@ function validateAuthForm(isLogin) {
     confirm.classList.remove('error');
 
     if (!name.value.trim()) { name.classList.add('error'); valid = false; }
-    if (!phone.value.trim()) { phone.classList.add('error'); valid = false; }
+    if (!/^\+?[0-9]{8,15}$/.test(phone.value.replace(/[\s()-]/g,''))) { phone.classList.add('error'); valid = false; }
     if (confirm.value !== password.value) { confirm.classList.add('error'); valid = false; }
   }
 
@@ -869,11 +892,17 @@ document.getElementById('accountForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const isLogin = document.getElementById('authFormMode').value === 'login';
 
+  const error = document.getElementById('authFormError');
+  const submit = document.getElementById('authSubmitBtn');
+  error.textContent = '';
   if (!validateAuthForm(isLogin)) {
-    toast('Please fix the errors above', true);
+    const field = e.currentTarget.querySelector('input.error');
+    error.textContent = t(({authName:'authNameError',authPhone:'authPhoneError',authEmail:'authEmailError',authPassword:'authPasswordError',authConfirm:'authConfirmError'})[field?.id] || 'error');
+    field?.focus();
     return;
   }
 
+  submit.disabled = true;
   try {
     if (isLogin) {
       const email = document.getElementById('authEmail').value.trim();
@@ -886,16 +915,15 @@ document.getElementById('accountForm').addEventListener('submit', async (e) => {
       const email = document.getElementById('authEmail').value.trim();
       const phone = document.getElementById('authPhone').value.trim();
       const password = document.getElementById('authPassword').value;
-      const confirm = document.getElementById('authConfirm').value;
       const role = document.getElementById('authRole').value;
-      if (password !== confirm) { toast('Passwords do not match', true); return; }
       await signup(name, email, phone, password, role);
-      await login(email, password);
       toast(t('loginSuccess'));
       showPage('home');
     }
   } catch (e) {
-    toast(e.message || t('error'), true);
+    error.textContent = e.message || t('error');
+  } finally {
+    submit.disabled = false;
   }
 });
 

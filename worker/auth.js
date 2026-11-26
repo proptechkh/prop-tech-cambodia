@@ -73,15 +73,17 @@ async function handleSignup(request, env) {
   if (![name,email,phone,password].every(value => typeof value === 'string')) return errorResponse('Invalid account details');
   if (role && !['owner','agent'].includes(role)) return errorResponse('Invalid account role');
 
-  if (!name || !email || !phone || !password) {
+  if (!name.trim() || !email.trim() || !phone.trim() || !password) {
     return errorResponse('Name, email, phone and password are required');
   }
 
-  if (!validateEmail(email)) {
+  const signupEmail = email.trim();
+  const signupPhone = phone.replace(/[\s()-]/g, '');
+  if (!validateEmail(signupEmail)) {
     return errorResponse('Invalid email address');
   }
 
-  if (!validatePhone(phone)) {
+  if (!validatePhone(signupPhone)) {
     return errorResponse('Invalid phone number');
   }
 
@@ -92,7 +94,7 @@ async function handleSignup(request, env) {
   // Check if user exists
   const existing = await env.DB.prepare(
     'SELECT id FROM users WHERE email = ? OR phone = ?'
-  ).bind(email, phone).first();
+  ).bind(signupEmail, signupPhone).first();
 
   if (existing) {
     return errorResponse('User with this email or phone already exists', 409);
@@ -100,12 +102,14 @@ async function handleSignup(request, env) {
 
   const userId = generateId();
   const now = Date.now();
+  const user = { id:userId, name:sanitizeString(name,100), email:signupEmail, phone:signupPhone, role:role || 'owner' };
+  const token = await createToken({ userId, role:user.role }, env.JWT_SECRET);
   await env.DB.prepare(
     `INSERT INTO users (id, name, email, phone, password_hash, role, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(userId, sanitizeString(name, 100), email, phone, await hashPassword(password), role || 'owner', now, now).run();
+  ).bind(user.id, user.name, user.email, user.phone, await hashPassword(password), user.role, now, now).run();
 
-  return jsonResponse({ message: 'Account created. You can now sign in.', userId }, 201);
+  return jsonResponse({ message:'Account created.', userId, token, user }, 201);
 }
 
 async function handleLogin(request, env) {

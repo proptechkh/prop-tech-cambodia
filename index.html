@@ -159,6 +159,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
+            <small id="authPasswordRules" data-i18n="authPasswordError" hidden>Use 12 to 200 characters.</small>
             <div id="passwordStrength" class="password-strength" style="display:none">
               <div class="strength-bar"><div class="strength-fill" id="strengthFill"></div></div>
               <span class="strength-text" id="strengthText"></span>
@@ -191,6 +192,7 @@
             <input type="hidden" id="authRole" value="owner">
           </div>
 
+          <p id="authFormError" class="auth-error" role="alert"></p>
           <button class="primary full btn-with-icon" id="authSubmitBtn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
             <span id="authBtnText" data-i18n="signIn">Sign in</span>
